@@ -1,0 +1,125 @@
+# %%
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import numpy as np
+import random
+import requests
+import re
+
+# %%
+def load_wikipedia_data():
+    url = "https://en.wikipedia.org/wiki/Artificial_intelligence"
+    response = requests.get(url)
+    text = re.sub(r'<.*?>', '', response.text)  # Remove HTML tags
+    text = re.sub(r'[^A-Za-z0-9 .,!?;:\'\"()-]', '', text)  # Keep basic characters
+    return text[:1000]  # Keep a small portion
+
+# %%
+# Define PixelRNN Model (Character-Level)
+class PixelRNN(nn.Module):
+    def __init__(self, vocab_size, embedding_dim, hidden_dim, num_layers):
+        super(PixelRNN, self).__init__()
+        self.embedding = nn.Embedding(vocab_size, embedding_dim)
+        self.lstm = nn.LSTM(embedding_dim, hidden_dim, num_layers, batch_first=True)
+        self.fc = nn.Linear(hidden_dim, vocab_size)
+    
+    def forward(self, x, hidden):
+        x = self.embedding(x)
+        out, hidden = self.lstm(x, hidden)
+        out = self.fc(out)
+        return out, hidden
+
+# %%
+# Tokenize Wikipedia data
+def prepare_data(text, seq_length=50):
+    chars = sorted(set(text))
+    char_to_idx = {ch: i for i, ch in enumerate(chars)}
+    idx_to_char = {i: ch for ch, i in char_to_idx.items()}
+    
+    encoded_text = [char_to_idx[ch] for ch in text]
+    
+    inputs = []
+    targets = []
+    for i in range(len(encoded_text) - seq_length):
+        inputs.append(encoded_text[i:i+seq_length])
+        targets.append(encoded_text[i+1:i+seq_length+1])
+
+    return torch.tensor(inputs), torch.tensor(targets), char_to_idx, idx_to_char
+
+# %%
+# Load and prepare data
+text = load_wikipedia_data()
+inputs, targets, char_to_idx, idx_to_char = prepare_data(text)
+
+# Model parameters
+vocab_size = len(char_to_idx)
+embedding_dim = 128
+hidden_dim = 64
+num_layers = 2
+seq_length = 50
+
+# %%
+# Initialize model, loss function, optimizer
+model = PixelRNN(vocab_size, embedding_dim, hidden_dim, num_layers)
+criterion = nn.CrossEntropyLoss()
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+
+# %%
+# Training the PixelRNN model
+num_epochs = 200
+batch_size = 32
+hidden = (torch.zeros(num_layers, batch_size, hidden_dim),
+          torch.zeros(num_layers, batch_size, hidden_dim))
+
+for epoch in range(num_epochs):
+    for i in range(0, len(inputs) - batch_size, batch_size):
+        x_batch = inputs[i:i+batch_size]
+        y_batch = targets[i:i+batch_size]
+
+        optimizer.zero_grad()
+        hidden = (hidden[0].detach(), hidden[1].detach())
+        output, hidden = model(x_batch, hidden)
+        loss = criterion(output.view(-1, vocab_size), y_batch.view(-1))
+        loss.backward()
+        optimizer.step()
+    
+    print(f"Epoch {epoch+1}, Loss: {loss.item():.4f}")
+
+# %%
+# Function to generate text using PixelRNN
+# Function to clean start_text and ensure all characters exist in vocab
+def clean_text(text, char_to_idx):
+    return "".join([ch if ch in char_to_idx else " " for ch in text])  # Replace unknown chars with space
+
+# Function to generate text using PixelRNN
+def generate_text(model, start_text, length=300):
+    model.eval()
+    start_text = clean_text(start_text, char_to_idx)  # Clean text before processing
+    generated = start_text
+    hidden = (torch.zeros(num_layers, 1, hidden_dim), torch.zeros(num_layers, 1, hidden_dim))
+
+    for _ in range(length):
+        input_seq = torch.tensor([[char_to_idx[ch] for ch in generated[-seq_length:]]], dtype=torch.long)
+        output, hidden = model(input_seq, hidden)
+        predicted_idx = torch.argmax(output[:, -1, :], dim=1).item()
+        generated += idx_to_char[predicted_idx]
+
+    return generated
+
+# Define new prompts for text generation
+new_prompts = [
+    
+    "Generative artificial intelligence is,"
+
+]
+
+# Generate new text samples using PixelRNN
+generated_texts = [generate_text(model, prompt, length=300) for prompt in new_prompts]
+
+# Display generated text samples
+for i, text in enumerate(generated_texts):
+    print(f"\nGenerated Text {i+1}:\n{text}\n")
+
+
+# %%

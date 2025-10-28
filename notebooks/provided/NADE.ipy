@@ -1,0 +1,118 @@
+# %%
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import matplotlib.pyplot as plt
+import torchvision.transforms as transforms
+from torchvision import datasets
+import numpy as np
+
+# %%
+# NADE Model
+class NADE(nn.Module):
+    def __init__(self, input_dim, hidden_dim):
+        super(NADE, self).__init__()
+        self.input_dim = input_dim
+        self.hidden_dim = hidden_dim
+
+        # Weight matrices
+        self.W = nn.Linear(input_dim, hidden_dim, bias=False)
+        self.V = nn.Linear(hidden_dim, input_dim, bias=False)
+
+        # Biases
+        self.b_h = nn.Parameter(torch.zeros(hidden_dim))
+        self.b_x = nn.Parameter(torch.zeros(input_dim))
+
+    def forward(self, x):
+        """ Forward pass computing P(x_i | x_1, ..., x_{i-1}) """
+        h = torch.sigmoid(self.W(x) + self.b_h)  # Hidden activations
+        p_x = torch.sigmoid(self.V(h) + self.b_x)  # Pixel probabilities
+        return p_x  # Returns P(x_i | x_{1:i-1})
+
+# %%
+# Load MNIST dataset and filter digits 4 and 5
+transform = transforms.Compose([transforms.ToTensor(), lambda x: x.view(-1)])
+mnist_train = datasets.MNIST(root=".../data", train=True, transform=transform, download=True)
+
+# Separate digits 4 and 5 for style transfer
+digit_4 = [img for img, label in mnist_train if label == 4]
+digit_5 = [img for img, label in mnist_train if label == 5]
+
+# Convert to tensor batches
+digit_4 = torch.stack(digit_4)
+digit_5 = torch.stack(digit_5)
+
+# %%
+# Model setup
+input_dim = 784  # 28x28 pixels
+hidden_dim = 784
+model = NADE(input_dim, hidden_dim)
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+criterion = nn.BCELoss()  # Binary Cross-Entropy = Negative Log-Likelihood
+
+# Combine 4s and 5s for training NADE
+train_data = torch.cat([digit_4, digit_5])  # Train on both digits
+train_loader = torch.utils.data.DataLoader(train_data, batch_size=64, shuffle=True)
+
+# %%
+# Training loop
+num_epochs = 20
+for epoch in range(num_epochs):
+    total_loss = 0
+    for x in train_loader:
+        x = x.view(-1, 784)  # Flatten images
+        optimizer.zero_grad()
+        x_hat = model(x)  # Predicted conditional probabilities P(x_i | x_{1:i-1})
+        loss = criterion(x_hat, x)  # NLL loss
+        loss.backward()
+        optimizer.step()
+        total_loss += loss.item()
+
+    print(f"Epoch {epoch+1}, Loss: {total_loss / len(train_loader):.4f}")
+
+# %%
+# Generation: Sampling a new image from NADE
+with torch.no_grad():
+    sample = torch.zeros(1, 784)  # Start with a blank image
+    for i in range(784):  # Iterate over each pixel
+        prob = model(sample)  # Predict probability of pixel being 1
+        sample[0, i] = torch.bernoulli(prob[0, i])  # Sample from Bernoulli distribution
+
+generated_image = sample.view(28, 28).numpy()
+
+# Load content (5) and style (4)
+content_digit = digit_5[0].view(1, 784)  # Content image = 5
+style_digit = digit_4[0].view(1, 784)    # Style image = 4
+
+# %%
+# Style Transfer: Blend NADE-generated image with the style of 4
+with torch.no_grad():
+    generated_image_tensor = torch.tensor(generated_image).view(1, 784)
+    generated_image_tensor1 = torch.tensor(generated_image).view(1, 784)  # Convert to tensor
+    style_mask = style_digit > 0.5  # Find where digit 4 has high intensity
+
+    # Apply style transfer by modifying the generated image based on style mask
+    generated_image_tensor1[style_mask] = style_digit[style_mask]
+
+# %%
+# Display results
+fig, ax = plt.subplots(1, 4, figsize=(12, 4))
+
+ax[0].imshow(content_digit.view(28, 28).numpy(), cmap="gray")
+ax[0].set_title("Original Digit 5 (Content)")
+ax[0].axis("off")
+
+ax[1].imshow(style_digit.view(28, 28).numpy(), cmap="gray")
+ax[1].set_title("Digit 4 (Style Source)")
+ax[1].axis("off")
+
+ax[2].imshow(generated_image_tensor.view(28, 28).numpy(), cmap="gray")
+ax[2].set_title("NADE Generated 5 with 4's Style")
+ax[2].axis("off")
+
+ax[3].imshow(generated_image_tensor1.view(28, 28).numpy(), cmap="gray")
+ax[3].set_title("NADE Generated")
+ax[3].axis("off")
+plt.show()
+
+# %%

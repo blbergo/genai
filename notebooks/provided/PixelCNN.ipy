@@ -1,0 +1,119 @@
+# %%
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torch.nn.functional as F
+import torchvision
+import torchvision.transforms as transforms
+import matplotlib.pyplot as plt
+import numpy as np
+
+
+# %%
+#masking
+class MaskedConv2d(nn.Conv2d):
+    def __init__(self, in_channels, out_channels, kernel_size, mask_type, **kwargs):
+        super().__init__(in_channels, out_channels, kernel_size, **kwargs)
+        
+        self.register_buffer("mask", torch.ones_like(self.weight))
+        _, _, kH, kW = self.weight.shape
+        self.mask[:, :, kH // 2, kW // 2 + (mask_type == 'B'):] = 0
+        self.mask[:, :, kH // 2 + 1:] = 0
+
+    def forward(self, x):
+        self.weight.data *= self.mask  # Apply mask to enforce autoregressive property
+        return super().forward(x)
+
+# %%
+#model
+class PixelCNN(nn.Module):
+    def __init__(self, input_channels=3, num_filters=64, num_layers=7):
+        super(PixelCNN, self).__init__()
+
+        layers = [MaskedConv2d(input_channels, num_filters, kernel_size=7, padding=3, mask_type='A')]
+
+        for _ in range(num_layers):
+            layers.append(nn.ReLU())
+            layers.append(MaskedConv2d(num_filters, num_filters, kernel_size=3, padding=1, mask_type='B'))
+
+        layers.append(nn.ReLU())
+        layers.append(nn.Conv2d(num_filters, input_channels, kernel_size=1))  # Final layer
+
+        self.network = nn.Sequential(*layers)
+
+    def forward(self, x):
+        return self.network(x)
+
+    def sample(self, img_shape, device):
+        with torch.no_grad():
+            img = torch.zeros(img_shape).to(device)
+
+            for i in range(img_shape[2]):  # Height
+                for j in range(img_shape[3]):  # Width
+                    logits = self.forward(img)
+                    probs = torch.sigmoid(logits)
+                    img[:, :, i, j] = torch.bernoulli(probs[:, :, i, j])
+
+        return img
+
+# %%
+#data
+transform = transforms.Compose([
+    transforms.Resize((32, 32)),  # Resize to 32x32 pixels
+    transforms.ToTensor(),  # Convert images to [0,1] range
+])
+
+# Load CIFAR-10 and filter only the cat class (class index 3)
+dataset = torchvision.datasets.CIFAR10(root='.../data', train=True, transform=transform, download=True)
+
+# Filter only the "cat" class (CIFAR-10 index 3)
+cat_dataset = [(img, label) for img, label in dataset if label == 3]
+
+dataloader = torch.utils.data.DataLoader(cat_dataset, batch_size=64, shuffle=True)
+
+#
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# %%
+# Initialize model and optimizer
+pixel_cnn = PixelCNN(input_channels=3).to(device)
+optimizer = optim.Adam(pixel_cnn.parameters(), lr=0.002)
+criterion = nn.MSELoss()
+
+# %%
+# Training Loop
+epochs = 10
+for epoch in range(epochs):
+    total_loss = 0
+    for batch in dataloader:
+        imgs, _ = batch  # Ignore labels
+        imgs = imgs.to(device)
+        
+        optimizer.zero_grad()
+        output = pixel_cnn(imgs)
+        loss = criterion(output, imgs)  # Compare reconstructed and original images
+        loss.backward()
+        optimizer.step()
+
+        total_loss += loss.item()
+
+    print(f"Epoch {epoch+1}/{epochs}, Loss: {total_loss/len(dataloader)}")
+#generating one image
+# Generate images
+# Ensure model is in evaluation mode
+
+# %%
+pixel_cnn.eval()
+
+# Generate a single cat image (1 image, 3 color channels, 32x32 size)
+single_image = pixel_cnn.sample((1, 3, 32, 32), device).cpu().numpy()
+
+# Convert to displayable format
+single_image = np.transpose(single_image[0], (1, 2, 0))  # Change to (height, width, channels)
+
+# Show the generated cat image
+import cv2
+cv2.imshow("output", single_image)
+cv2.waitKey(10)
+
+# %%
