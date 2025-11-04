@@ -1,0 +1,10 @@
+[Event "Bot vs Stockfish"]
+[Site "?"]
+[Date "2025.11.03"]
+[Round "?"]
+[White "Bot"]
+[Black "Stockfish"]
+[Result "0-1"]
+
+1. Nh3 d5 2. Ng5 e5 3. Nxh7 Rxh7 4. Nc3 d4 5. Nd5 Qxd5 6. e4 Qxe4+ 7. Qe2 Qxe2+ 8. Kxe2 Nc6 9. Kf3 Be6 10. Ke4 Nf6+ 11. Kd3 Nb4+ 12. Ke2 Nxc2 13. Kf3 e4+ 14. Kf4 Bd6+ 15. Kg5 Rh5# 0-1
+
